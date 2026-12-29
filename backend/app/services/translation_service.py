@@ -126,6 +126,15 @@ _PROTECT_KW_RE = re.compile(
     r"|(\b[A-Z]{2,7}\b)"
 )
 
+# Dotted identifiers/calls (`model.fit(X_train, y_train)`, `np.mean(x)`, `model.coef_`)
+# and un-backticked function calls (`fit(X, y)`) must be protected as a single span
+# before keyword/snake_case matching. Otherwise Mayura splits `model.fit` into
+# `model-এ ...।fit(...)` (observed live on Bengali `code-mixed`).
+_CODE_EXPR_RE = re.compile(
+    r"\b[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+(?:\([^()\n]{0,200}\))?"
+    r"|\b[A-Za-z_][A-Za-z0-9_]*\([^()\n]{0,150}\)"
+)
+
 # Restore pattern matches a marker plus an optional immediately-following Indic char.
 _RESTORE_RE = re.compile(
     r"\[\[\s*(CB|MATH|IC|KW)\s*(\d+)\s*\]\]([^\x00-\x7F]?)",
@@ -188,8 +197,10 @@ def _is_script_faithful(
         return True
     target_letters, other_indic = _script_counts(text, target_language)
     # Hindi/Marathi share Devanagari, which is fine (both in target_ranges).
-    # A Bengali/Tamil/etc. result full of Devanagari or Gurmukhi letters is drift.
-    if other_indic >= 10 and other_indic > target_letters:
+    # Catch BOTH majority drift (whole paragraph in Hindi for a Bengali target)
+    # and partial clause contamination (a Hindi sentence mixed into Bengali),
+    # observed live when `code-mixed` was given non-English input.
+    if other_indic >= 8 or (other_indic >= 4 and other_indic * 5 > target_letters):
         return False
     # Avoid false positives on short keyword-heavy bullets: only require a
     # minimum native-letter count when `min_letters` is explicitly requested.
@@ -212,6 +223,9 @@ def _protect_spans(text: str) -> tuple[str, dict[str, list[str]]]:
         lambda m: _put("MATH", m.group(0), " "), protected
     )
     protected = _INLINE_CODE_RE.sub(
+        lambda m: _put("IC", m.group(0), " "), protected
+    )
+    protected = _CODE_EXPR_RE.sub(
         lambda m: _put("IC", m.group(0), " "), protected
     )
 
@@ -391,8 +405,32 @@ async def translate_markdown(
     if target_language == source_language or not text or not text.strip():
         return text
 
+    tgt_letters, other_indic = (
+        _script_counts(text, target_language)
+        if target_language != "en-IN"
+        else (0, 0)
+    )
+    # Defence-in-depth: if the LLM already wrote this field cleanly in the target
+    # script (zero foreign Indic letters), do NOT send it to Mayura labelled
+    # source="en-IN" — code-mixed mode on Bengali-script input mislabelled as
+    # English produced mixed Hindi/Bengali output live.
+    if target_language != "en-IN" and other_indic == 0 and tgt_letters >= 25:
+        return text.strip()
+
     model = (settings.sarvam_translate_model or "mayura:v1").strip()
-    mode = "code-mixed" if model == "mayura:v1" and source_language == "en-IN" else None
+    latin_letters = sum(1 for c in text if c.isalpha() and ord(c) < 128)
+    call_source = source_language
+    if (
+        target_language != "en-IN"
+        and (tgt_letters + other_indic) > latin_letters
+    ):
+        # LLM ignored the English-output rule and wrote Indic prose. Translate
+        # with auto-detected source in standard mode (never code-mixed on Indic
+        # input labelled as English, which causes Hindi/Bengali mixing).
+        call_source = "auto"
+        mode = None
+    else:
+        mode = "code-mixed" if model == "mayura:v1" and source_language == "en-IN" else None
     sem = semaphore or asyncio.Semaphore(4)
 
     protected, store = _protect_spans(text)
@@ -402,7 +440,7 @@ async def translate_markdown(
             _translate_cached(
                 chunk,
                 target=target_language,
-                source=source_language,
+                source=call_source,
                 model=model,
                 mode=mode,
                 semaphore=sem,

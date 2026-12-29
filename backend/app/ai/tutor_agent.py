@@ -399,7 +399,10 @@ def _build_sarvam_context(
         )
     lines.append("")
     lines.append(f"Current focus topic / subtopic: {subtopic}")
-    lines.append(f"Learner's preferred explanation language: {preferred_language_name}")
+    lines.append(
+        f"Learner's preferred delivery language: {preferred_language_name} "
+        "(our translation layer handles delivery — you MUST still write every JSON field value in English)."
+    )
     return "\n".join(lines)
 
 
@@ -429,7 +432,8 @@ async def _explain_with_sarvam(
         f"{context_text}\n\n"
         f"=== LEARNER'S CURRENT MESSAGE ===\n"
         f"{learner_question or f'Explain {subtopic} for me at my current level, building on my roadmap and weak areas.'}\n\n"
-        "Respond with the strict JSON object only."
+        "Respond with the strict JSON object only. Write EVERY field value in English, "
+        "even if earlier conversation turns appear in another language."
     )
     messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
     for turn in history[-10:]:

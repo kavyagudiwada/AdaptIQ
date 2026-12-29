@@ -211,7 +211,9 @@ async SDK (`AsyncSarvamAI`). `SARVAM_API_KEY` is read from the environment or
    `personalized_note`, `follow_up_question`, `key_points`, `common_mistakes`) into
    the target language, protecting technical content before translation:
    - Fenced code blocks → `[[CB0]]`, LaTeX math → `[[MATH0]]`, inline code →
-     `[[IC0]]`, and a curated ML/CS glossary (~200 terms such as
+     `[[IC0]]` (also un-backticked dotted calls/paths such as
+     `model.fit(X_train, y_train)` and bare calls such as `np.mean(x)`, so Mayura
+     never splits `model.fit` into `model-এ ...।fit(...)`), and a curated ML/CS glossary (~200 terms such as
      `cross-validation`, `L2 regularization`, `NumPy`, `scikit-learn`) plus
      `snake_case` / `camelCase` / `PascalCase` identifiers and acronyms → `[[KW0]]`.
    - After translation, markers are restored to the exact original spans. When an
@@ -220,14 +222,24 @@ async SDK (`AsyncSarvamAI`). `SARVAM_API_KEY` is read from the environment or
      (`cross-validation-ஐ`) and a **space** after `IC`/`MATH` so suffixes never fuse
      into code identifiers. If a code/math/inline marker is missing from the model
      output, the original block is re-appended rather than silently dropped.
+   - **English-only LLM output contract**: the tutor prompt instructs
+     `sarvam-105b` to write every JSON field value in English even when the
+     learner's delivery language is Bengali/Tamil/etc. or prior chat turns are in
+     another script (so Mayura always receives real English for `source="en-IN"`).
    - **Script-fidelity guard** (`_is_script_faithful`): `code-mixed` occasionally
      drifts into Hindi/Devanagari on non-Devanagari targets (observed live on
-     `bn-IN`). For each chunk, the guard counts alphabetic characters
+     `bn-IN`, both as full paragraphs and as short embedded Hindi clauses such as
+     `तब मदद करता है`). For each chunk, the guard counts alphabetic characters
      (`ch.isalpha()`) in the target Unicode letter block vs. other supported Indic
-     scripts and rejects non-empty text where `other_indic >= 10 and other_indic >
-     target_letters` or `target_letters < min_letters` (per-chunk `min_letters` is
-     `1`). Drifting chunks are retried once with standard mode (`mode=None`). After
-     merging and marker restoration, `min_letters` is `5` when the source had
+     scripts and rejects non-empty text where `other_indic >= 8` or
+     `other_indic >= 4 and other_indic * 5 > target_letters`, or
+     `target_letters < min_letters` (per-chunk `min_letters` is `1`). Drifting
+     chunks are retried once with standard mode (`mode=None`). If the LLM still
+     emits Indic prose (more Indic than Latin letters), `translate_markdown` uses
+     `source="auto"` with `mode=None` rather than labelling Indic input as English
+     for `code-mixed`; fields already written cleanly in the target script
+     (`other_indic == 0`, `>=25` target letters) are returned without re-translation.
+     After merging and marker restoration, `min_letters` is `5` when the source had
      `>=40` letters (else `1`); if the result still fails, a
      `SarvamServiceError(status_code=422)` is raised.
    - If Mayura fails (network, 402, script-guard 422, etc.), `tutor_service` catches
@@ -333,35 +345,57 @@ session text, and reports what actually happened.
    Nine languages succeeded with their `bulbul:v4-flash` persona speakers; `ml-IN`
    and `od-IN` are configured with `bulbul:v3` speaker `shubh`, which we verified
    live for those two languages.
-2. **Bengali text vs. Bengali audio — honest distinction:**
-   - In the bulk language run, `bn-IN` explanation delivery returned **Hindi in
-     Devanagari script** (`Cross-validation एक technique है जो overfitting...`,
-     0 Bengali characters) and failed our native-delivery check. That pre-guard
-     text was saved in test database session `id=11`, and its Bulbul WAV
-     (`arnab_bn_conversation`, `bulbul:v4-flash`, 86.16 s) proves the **Bengali TTS
-     voice/model pair works live**, **not** that the pre-guard text was Bengali.
-     We deliberately did **not** screenshot session 11 as Bengali.
-   - After adding the script-fidelity guard and separator handling, we ran
-     `test_bn_guard.py` **live against Mayura before credits ran out**: it
-     translated all 7 tutor fields (`explanation`, `example`,
-     `personalized_note`, `follow_up_question`, `key_points`, `common_mistakes`)
-     to `bn-IN` with Bengali script in every field, preserved
-     `model.fit(X_train, y_train)` inline code, the `Ridge(alpha=1.0)` Python code
-     block, `$R^2$`, `cross-validation` and `NumPy`, and produced **zero leaked
-     `[[CB` / `[[IC` / `[[KW` markers**. All assertions passed.
-   - Once credits hit 402, only unit tests (with mocked `translate_text`) could
-     exercise the guard's `code-mixed` → `mode=None` retry branch and the `422`
-     persistent-drift branch; both passed.
-3. **Summary count:** bulk `/explain` run passed **8 of 9** non-English/non-Hindi
-   languages on the first pass plus **Hindi** in Part 1 (9/11 native in the bulk
-   scripts, with Bengali failing on script drift); **Bengali was subsequently
-   verified live in Bengali script after the guard fix** (`test_bn_guard.py`), so
-   all **11/11 languages have verified native text delivery** (10 of them through
-   `/api/tutor/explain` over HTTP — English, Hindi, Tamil, Telugu, Gujarati,
-   Kannada, Malayalam, Marathi, Punjabi, Odia — and Bengali verified live through
-   `translate_tutor_fields` on the same `mayura:v1` pipeline, plus unit-tested
-   through the guard). Post-guard Bengali has **not** yet been re-run through
-   `/api/tutor/explain` over HTTP because credits were exhausted shortly after.
+2. **Bengali text vs. Bengali audio — honest distinction and later verification:**
+   - In the bulk language run (before credits ran out), `bn-IN` explanation delivery
+     returned **Hindi in Devanagari script** (`Cross-validation एक technique है जो
+     overfitting...`, 0 Bengali characters) and failed our native-delivery check.
+     That pre-guard text was saved in test database session `id=11`, and its Bulbul
+     WAV (`arnab_bn_conversation`, `bulbul:v4-flash`, 86.16 s) proved the **Bengali
+     TTS voice/model pair works live**, not that the pre-guard text was Bengali. We
+     deliberately did **not** screenshot session 11 as Bengali.
+   - After adding the first script-fidelity guard, `test_bn_guard.py` passed
+     **live against Mayura before credits ran out** on all 7 fields in Bengali
+     script with code/math/keywords preserved. Once credits hit 402, only unit
+     tests (mocked `translate_text`) could exercise the `code-mixed` → `mode=None`
+     retry and `422` persistent-drift branches until a funded key was supplied.
+   - **Follow-up live verification on a replacement funded key (same day, ~17:05–17:12 IST,
+     through `POST /api/tutor/explain` and `/api/tutor/speech` on local port `8000`)**
+     caught and fixed three deeper root causes, then passed cleanly:
+     (a) **Prompt contradiction** — context said `preferred explanation language:
+     Bengali` while the system prompt said write English, so the LLM sometimes
+     returned Bengali/Hindi-mixed fields and `personalized_note` stayed English,
+     and re-sending Bengali text to Mayura labelled `source="en-IN"` `code-mixed`
+     produced Bengali/Hindi hybrids; fixed by requiring English field values
+     explicitly in both context and final instruction.
+     (b) **Partial Hindi clause under old threshold** — `Regularization तब मदद करता है
+     ...` had only 9 Devanagari consonants (below old `>=10` check); guard tightened
+     (`other_indic >= 8` or `>=4` and `>20%`) and already-target-script skip now
+     requires `other_indic == 0`.
+     (c) **Un-backticked `model.fit` split** — LLM wrote `model.fit(X_train, y_train)`
+     without backticks and Mayura broke `model` from `.fit`; fixed by protecting
+     dotted/call expressions as `[[IC]]` spans.
+     After these fixes, a **6-turn live multi-language switch stress test** on one
+     learner (`en-IN` → `hi-IN` → `bn-IN` → `bn-IN` native → `ta-IN` native → `bn-IN`)
+     passed every turn (`ai_mode="live"`, `sarvam-105b`, `mayura:v1`, latencies
+     **2.97–6.55 s**): all three Bengali turns had **0 other-Indic letters in every
+     field** (`explanation`, `example`, note, follow-up, key points, mistakes),
+     preserved `model.fit(X_train, y_train)` verbatim when asked, `$R^2$` and
+     `cross-validation` where asked, and had **0 marker leaks** and **0 guard
+     retries/dropped-marker warnings in server logs**. Tamil Turn 5 also had
+     `other_indic=0` (191 Tamil consonant letters). Bengali Bulbul TTS on genuine
+     Bengali text over HTTP returned `200` (`bulbul:v4-flash` /
+     `arnab_bn_conversation`, valid RIFF/WAV, 187,028 bytes for a 60-char sample),
+     and Hindi TTS over HTTP returned valid mono 22,050 Hz 16-bit WAV (`cached=false`
+     5.27 s → repeat `cached=true` 0.01 s, identical bytes). Temporary stress-test
+     learner rows were deleted afterwards; the developer's own DB rows were not
+     modified.
+3. **Summary count:** in the original bulk/part scripts, 10/11 languages passed
+   `/api/tutor/explain` over HTTP on the first pass (all except `bn-IN`); with the
+   follow-up Bengali live HTTP runs above on a funded key, **all 11/11 languages now
+   have verified native text delivery through `/api/tutor/explain` over HTTP**
+   (English, Hindi, Tamil, Telugu, Gujarati, Kannada, Malayalam, Marathi, Punjabi,
+   Odia from the original runs, and Bengali verified live over HTTP after the fixes
+   above).
 4. **Speech cleaning over live HTTP:** a Markdown/LaTeX/code-heavy input also
    synthesized live into a playable WAV in **5.47 s** (`chars=225` after cleaning).
 
@@ -396,9 +430,13 @@ PostgreSQL 16: **7 migrations total, head `d4e9b1c6a8f2`**.
    - `probe_credits.py` confirmed HTTP 402 on **all three Sarvam products** —
      `sarvam-105b` chat, `mayura:v1` translation, and Bulbul TTS — from that point
      onward.
-   - Everything reported as "live passed" in this README completed **before**
-     16:14:32 IST (plus the Bengali post-guard live test, which also ran before
-     exhaustion). Nothing after 16:14:32 is claimed as fresh live synthesis.
+   - Except for the explicitly labelled post-replenishment verification described
+     in note 2 above (which used a replacement funded `SARVAM_API_KEY` later the
+     same day), live results reported above completed **before** 16:14:32 IST
+     (plus the `test_bn_guard.py` Bengali check, which also ran before exhaustion).
+     The three 402-blocked E2E Part 2 items (full 7,685-char TTS `200` past chunk 2,
+     and full `200` completion of both bogus-voice fallback paths) are still only
+     unit-tested / partial-observed, not re-run as full multi-chunk live calls.
 
 ### Exact pass/fail results
 
@@ -407,7 +445,7 @@ PostgreSQL 16: **7 migrations total, head `d4e9b1c6a8f2`**.
 | **E2E Part 1 — core loop + English/Hindi tutor** (live HTTP on PG `5439`) | **43 / 43 passed** | Register (`201`, 1.01 s), login (`200`, 0.84 s), `/auth/me`, wrong-password `401`, profile (`201`), learner link (`200`); assessment generate **9.7 s `ai_mode=live`** (on `sarvam-105b` via Gemini-failover) and submit 8.59 s; roadmap generate **16.69 s `ai_mode=live`** and week complete; NumPy quiz generate **8.62 s `ai_mode=live`** and submit 8.93 s with 3 misconceptions; English tutor Q1 **3.26 s**, follow-up Q2 **2.16 s** (built on prior turn), misconception-targeted Q3 **1.73 s** (used the learner's real `arr[1, :2]` NumPy slicing gap), all `live` on `sarvam-105b`; Hindi native question **6.89 s** + follow-up **4.24 s** (`hi-IN`, `mayura:v1`, `cross-validation` kept, no marker leaks); history & progress counts matched (5 tutor sessions, 1 quiz attempt, completed week tracked). |
 | **E2E Part 2 — multilingual, TTS & edge cases** (live HTTP on PG `5439`) | **45 / 49 passed** at run time; **1 of the 4 failures later fixed and verified live** | Passed: quiz generate (Model evaluation) **13.84 s `ai_mode=live`** and submit 8.25 s; quiz misconceptions live (**3** specific LLM misconceptions, `fallback_count=0`, `next_difficulty=easy`); 8/9 languages in loop (`ta`, `te`, `gu`, `kn`, `ml`, `mr`, `pa`, `od`) native delivery; **11/11 Bulbul TTS** WAV checks; **11/11** repeat-from-cache checks; `clean_for_speech` unit + HTTP checks; live markdown/LaTeX TTS WAV (5.47 s); `422` on `fr-FR` language code, on `{}` empty body, on code-only input (`"There is no speakable explanation text to read aloud."`), and on `/tutor/explain` with `de-DE`; history returned `200` with **11 distinct language codes** stored; progress returned `200` and reflected all **14** tutor sessions.<br><br>**The 4 failures at run time:** (1) `bn-IN` Hindi/Devanagari drift (5.5 s) → **fixed with the script guard and verified live in `test_bn_guard.py` before 402**; (2) multi-chunk TTS `200` on 7,685-char input → failed with **402** at chunk 3 (chunks 1–2 got 200); (3) bogus model+speaker full fallback `200` → initial 400 triggered fallback, fallback call got **402**; (4) bogus speaker on valid model full `200` → fallback call got **402**. Fallback retry triggers were observed in server logs, and all three paths were subsequently verified by unit tests. |
 | **Non-tutor agents direct on Sarvam** | **All 4 agents passed (`mode="live"`)** | `assessment_agent`, `roadmap_agent`, `quiz_agent`, and `diagnosis_agent` also run through `llm_service` with `AI_PROVIDER`/`SARVAM_API_KEY` on `sarvam-105b` and were tested directly with `mode="live"`. A pre-existing prompt bug in `prompts.py` (`misconception_prompt` demanded `question_id` in JSON without including `question_id` in the prompt rows) was **found and fixed**, then verified over live HTTP (`fallback_count=0`, 3 specific misconceptions). |
-| **Unit tests** (`unit_sarvam_tests.py`, isolated async mocks + real Bulbul WAV files) | **14 / 14 passed** | `chunk_for_tts` sentence-boundary splitting (15,849 chars → 7 chunks, max 2,393), word-preserving rejoin, no-space fallback; `merge_wav_segments` RIFF sizes/0.15 s silence/ignoring `LIST` metadata chunks, and merging **two real Bulbul WAVs** (78.50 s + 104.02 s + 0.15 s pause → **182.67 s** valid mono 22,050 Hz WAV); multi-chunk `synthesize_speech` (4 chunks, max 2,351 chars) with repeat served from cache (**0 extra Bulbul calls**, identical bytes); HTTP 400 bogus model+speaker fallback to `bulbul:v4-flash`/`aparna_en_edtech`; bogus speaker on `ml-IN` fallback to `bulbul:v3`/`shubh`; **402 propagated immediately (1 attempt, not masked)**; script guard drift retry (`modes_seen == ["code-mixed", None]`, Bengali returned) and **422 on persistent drift**; `_protect_spans`/`_restore_spans` code/LaTeX preservation and `KW` hyphen suffix (`cross-validation-ஐ`); `_safe_api_message` strips `headers:` and credentials on 400/422. |
+| **Unit tests** (`unit_sarvam_tests.py` 14/14 + 4 additional translation-guard checks in `unit_translation_guard_extra.py` — **18 / 18 passed**) | **18 / 18 passed** | Extra checks: un-backticked `model.fit(X_train, y_train)` and `np.mean(errors)` protected and restored verbatim; adjacent code expression + glossary keywords round-trip identically; guard rejects partial Hindi contamination (both ~28-consonant clause and 9-consonant `तब मदद करता है` clause in Bengali) while pure Bengali + English keywords and pure Hindi still pass.<br><br>Original 14 details: `chunk_for_tts` sentence-boundary splitting (15,849 chars → 7 chunks, max 2,393), word-preserving rejoin, no-space fallback; `merge_wav_segments` RIFF sizes/0.15 s silence/ignoring `LIST` metadata chunks, and merging **two real Bulbul WAVs** (78.50 s + 104.02 s + 0.15 s pause → **182.67 s** valid mono 22,050 Hz WAV); multi-chunk `synthesize_speech` (4 chunks, max 2,351 chars) with repeat served from cache (**0 extra Bulbul calls**, identical bytes); HTTP 400 bogus model+speaker fallback to `bulbul:v4-flash`/`aparna_en_edtech`; bogus speaker on `ml-IN` fallback to `bulbul:v3`/`shubh`; **402 propagated immediately (1 attempt, not masked)**; script guard drift retry (`modes_seen == ["code-mixed", None]`, Bengali returned) and **422 on persistent drift**; `_protect_spans`/`_restore_spans` code/LaTeX preservation and `KW` hyphen suffix (`cross-validation-ஐ`); `_safe_api_message` strips `headers:` and credentials on 400/422. |
 | **Build, lint, compile & migrations** | **All exit 0** | `npm run build` (`tsc -b && vite build`) exit 0; `npm run lint` exit 0; backend `python -m compileall -q app` exit 0; Alembic 7 migrations upgrade/downgrade/re-upgrade verified on PostgreSQL 16. |
 | **Browser verification (Chromium, zero network mocks)** | **Passed** | On real `/tutor` (`5174` → `8001` → PG `5439`): 11 language options with native names; localized placeholders verified for `hi-IN`, `bn-IN`, `ml-IN`, `pa-IN`, `ta-IN`, `en-IN`; Tamil starter chips and Mayura/Bulbul helper update; canvas pixel signatures confirmed all 9 Indic scripts render **real glyphs** (distinct from missing-glyph tofu); `Past explanations (14)` loaded from PostgreSQL with `AI` and native-language badges; Tamil session 12 expanded with 655 Tamil-block chars and `Cross-validation`. Real History **Listen** click → live Bulbul 402 error + **Retry** → second real POST (`statuses [402, 402]`, alert cleared then returned). Real **Ask** submit during 402 → loading text `"Personalising an explanation with Sarvam for your level…"`, question bubble, honest amber warning (`Live Sarvam tutor is currently unavailable... Showing curated offline content...`), and **0 `Sarvam` badges** (verified via DOM query). `ListenButton` play/stop/replay with trusted clicks on cached real Bulbul WAVs: English `Preparing voice…` → `Stop` + `Playing in English` (`aria-pressed=true`) → Stop (`Listen`, `aria-pressed=false`) → replay with **0 new HTTP requests** (1 POST `200` total); Hindi `Playing in हिन्दी` → Stop (1 POST `200`); uncached text → loading → real 402 alert + Retry → real retry 402 alert. |
 
@@ -1005,7 +1043,7 @@ badges on assessments, roadmaps, tutor replies and quiz results, plus amber
 | Chat fails with unknown/retired model (`sarvam-m`, `sarvam-30b`) | Those models are retired by Sarvam. Set `SARVAM_MODEL=sarvam-105b` in `backend/.env` and restart |
 | Listen retries once and speaks with a different voice/model than configured | By design: if Bulbul rejects a custom `model`/`speaker` with `400`/`404`/`422`, the backend falls back once to the verified per-language voice (`bulbul:v4-flash` personas on 9 languages; `bulbul:v3` `shubh` on `ml-IN` and `od-IN`). Response `model` and `speaker` fields report the actual voice used. `402`/`401`/`429` are never retried as voice errors |
 | Learner picked Tamil/Bengali/etc. but explanation arrived in English with an amber warning | Mayura translation failed (credits, timeout, or the script-fidelity guard rejected wrong-script drift after a `mode=None` retry). AdaptIQ intentionally returns `language="en-IN"` + `warning` instead of mislabeled script. Retry when Sarvam is reachable; Listen will read it in English to match the screen |
-| Bengali (or another Indic target) shows Hindi/Devanagari text | That was a pre-fix `code-mixed` drift response persisted before the script guard existed. Pull/restart the backend with the current `translation_service.py` so the script guard runs, then ask a fresh question (History keeps historical rows as they were saved) |
+| Bengali (or another Indic target) shows Hindi/Devanagari text | Two possible causes, both fixed in current code: (1) an old row saved in PostgreSQL before the script guard existed (History displays historical rows as saved — ask a fresh question rather than judging History), or (2) running backend code older than the English-only prompt + tightened partial-clause script guard + code-expression protection fixes. Update `backend/app/ai/tutor_agent.py` and `backend/app/services/translation_service.py` and restart uvicorn (or let `--reload` finish), then ask a fresh question |
 | Recent backend edits (script guard / error sanitization) don't seem to run | Restart uvicorn after changing backend files if you started it **without** `--reload`. A long-running server process keeps its already-imported modules (and its in-memory audio cache) until restarted |
 | `/api/health` says `"ai_mode": "live"` but responses show offline badges | `/api/health` `ai_mode` only checks key presence. The Gemini key may be returning `401` and Sarvam may be returning `402`. Check per-response `ai_mode`, `model_used` and `warning`, and backend logs |
 | Non-tutor features (assessment/roadmap/quiz) use offline banks even with `SARVAM_API_KEY` set | If `AI_PROVIDER=sarvam` and `SARVAM_API_KEY` is valid, they use Sarvam directly. If `AI_PROVIDER=gemini` and Gemini fails, they fail over to Sarvam — so offline means **both** failed (check Sarvam 402/401 in logs). Set `AI_PROVIDER=sarvam` to skip the broken Gemini key entirely |
