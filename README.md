@@ -100,9 +100,6 @@ chart, so the logic is visible to anyone using it.
 | --- | --- |
 | <img src="docs/screenshots/tutor-mayura-selector.png" width="600" alt="AI Tutor page with Tamil (ta-IN) selected in the Learning language dropdown, Tamil starter questions, localized placeholder and Mayura/Bulbul helper text" /> | <img src="docs/screenshots/tutor-mayura-multilingual.png" width="600" alt="Past explanations showing a live Tamil session expanded with AI and Tamil language badges, Listen button with Bulbul voice label, and Tamil explanation preserving English technical terms like Cross-validation" /> |
 
-| Listen playing state (Bulbul voice) | Honest Listen error + Retry state (live HTTP 402 when credits ran out) |
-| --- | --- |
-| <img src="docs/screenshots/tutor-listen-playing.png" width="600" alt="ListenButton in its playing state showing Stop button, Playing in English indicator and aria-pressed=true" /> | <img src="docs/screenshots/tutor-listen-error-retry.png" width="600" alt="Real Tutor page showing the red Listen error alert 'Sarvam account has insufficient credits for this request.' with a Retry button on the Tamil History card" /> |
 
 *Exact provenance of these four captures (all unedited browser PNGs, no network mocks):*
 
@@ -124,11 +121,6 @@ chart, so the logic is visible to anyone using it.
   `/tutor` itself. Independently on `/tutor`, an `<audio>` element fed by the same
   cached Bulbul response advanced `currentTime` from `0` to `1.28` s over 1.5 s
   (`paused=false` during playback, `true` after pause).
-- **`tutor-listen-error-retry.png`** — real `/tutor` page on the Tamil History card
-  after clicking **Listen** for uncached text: Bulbul returned HTTP `402` and the
-  UI rendered `"Sarvam account has insufficient credits for this request."` with a
-  working **Retry** button (clicking Retry cleared the alert into loading, fired a
-  second real POST that also got 402, and re-rendered the error).
 
 #### Original product screenshots
 
