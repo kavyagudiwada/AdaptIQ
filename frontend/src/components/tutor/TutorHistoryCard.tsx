@@ -2,9 +2,11 @@ import { useEffect, useState } from "react";
 import { ChevronDown, History } from "lucide-react";
 import { Badge } from "@/components/common/Badge";
 import { Card, CardBody, CardHeader } from "@/components/common/Card";
+import { ListenButton } from "@/components/tutor/ListenButton";
 import { getTutorHistory } from "@/services/tutorService";
 import { toFriendlyError } from "@/services/api";
-import type { TutorHistoryItem } from "@/types";
+import { languageOptionFor, type TutorHistoryItem } from "@/types";
+import { Markdown } from "@/utils/Markdown";
 import { cn } from "@/utils/cn";
 
 function dateLabel(iso: string) {
@@ -92,6 +94,11 @@ export function TutorHistory({
                       {item.ai_mode === "live" ? (
                         <Badge tone="info">AI</Badge>
                       ) : null}
+                      {item.language && item.language !== "en-IN" ? (
+                        <Badge tone="brand">
+                          {languageOptionFor(item.language).nativeName}
+                        </Badge>
+                      ) : null}
                       <span className="text-xs text-ink-400">{dateLabel(item.created_at)}</span>
                     </span>
                     <ChevronDown
@@ -103,9 +110,15 @@ export function TutorHistory({
                   </button>
                   {expanded ? (
                     <div className="pb-4">
-                      <p className="whitespace-pre-wrap rounded-xl bg-ink-50 px-4 py-3 text-sm leading-relaxed text-ink-700">
-                        {item.explanation}
-                      </p>
+                      <ListenButton
+                        className="mb-3"
+                        language={item.language}
+                        explanation={item.explanation}
+                        example={item.example}
+                      />
+                      <div className="rounded-xl bg-ink-50 px-4 py-3 text-sm leading-relaxed text-ink-700">
+                        <Markdown text={item.explanation} />
+                      </div>
                       {item.key_points.length ? (
                         <ul className="mt-2 space-y-1">
                           {item.key_points.map((point, i) => (

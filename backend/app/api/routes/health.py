@@ -18,4 +18,11 @@ async def health() -> HealthOut:
         ai_provider=settings.ai_provider,
         ai_mode=settings.ai_mode,  # type: ignore[arg-type]
         version=settings.version,
+        sarvam_configured=settings.sarvam_configured,
+        sarvam_model=settings.sarvam_model if settings.sarvam_configured else None,
+        tutor_provider=(
+            "sarvam"
+            if settings.tutor_uses_sarvam
+            else (settings.ai_provider if settings.ai_enabled else "offline")
+        ),
     )

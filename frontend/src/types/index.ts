@@ -147,6 +147,45 @@ export interface RoadmapCompletion {
 
 /* ---------------- Tutor ---------------- */
 
+export type LanguageCode =
+  | "en-IN"
+  | "hi-IN"
+  | "bn-IN"
+  | "ta-IN"
+  | "te-IN"
+  | "gu-IN"
+  | "kn-IN"
+  | "ml-IN"
+  | "mr-IN"
+  | "pa-IN"
+  | "od-IN";
+
+export interface LanguageOption {
+  code: LanguageCode;
+  name: string;
+  nativeName: string;
+}
+
+export const LANGUAGE_OPTIONS: LanguageOption[] = [
+  { code: "en-IN", name: "English", nativeName: "English" },
+  { code: "hi-IN", name: "Hindi", nativeName: "हिन्दी" },
+  { code: "bn-IN", name: "Bengali", nativeName: "বাংলা" },
+  { code: "ta-IN", name: "Tamil", nativeName: "தமிழ்" },
+  { code: "te-IN", name: "Telugu", nativeName: "తెలుగు" },
+  { code: "gu-IN", name: "Gujarati", nativeName: "ગુજરાતી" },
+  { code: "kn-IN", name: "Kannada", nativeName: "ಕನ್ನಡ" },
+  { code: "ml-IN", name: "Malayalam", nativeName: "മലയാളം" },
+  { code: "mr-IN", name: "Marathi", nativeName: "मराठी" },
+  { code: "pa-IN", name: "Punjabi", nativeName: "ਪੰਜਾਬੀ" },
+  { code: "od-IN", name: "Odia", nativeName: "ଓଡ଼ିଆ" },
+];
+
+export function languageOptionFor(code?: string | null): LanguageOption {
+  return (
+    LANGUAGE_OPTIONS.find((l) => l.code === code) ?? LANGUAGE_OPTIONS[0]
+  );
+}
+
 export interface TutorSection {
   heading: string;
   body: string;
@@ -162,6 +201,11 @@ export interface TutorResponse {
   difficulty: Difficulty;
   personalized_note: string;
   ai_mode: AiMode;
+  /** Language the explanation was actually delivered in. */
+  language?: string;
+  translation_model?: string | null;
+  model_used?: string | null;
+  warning?: string | null;
 }
 
 export interface TutorMessage {
@@ -176,6 +220,7 @@ export interface TutorExplainInput {
   topic: string;
   question?: string;
   difficulty?: Difficulty;
+  language?: LanguageCode;
 }
 
 export interface TutorHistoryItem {
@@ -188,7 +233,28 @@ export interface TutorHistoryItem {
   key_points: string[];
   common_mistakes: string[];
   ai_mode: AiMode;
+  language?: string;
   created_at: string;
+}
+
+export interface SpeechRequest {
+  text?: string;
+  explanation?: string;
+  example?: string;
+  follow_up_question?: string;
+  language: LanguageCode;
+  pace?: number;
+}
+
+export interface SpeechResponse {
+  audio_base64: string;
+  mime_type: string;
+  language: LanguageCode;
+  model: string;
+  speaker: string;
+  cached: boolean;
+  characters: number;
+  chunks: number;
 }
 
 /* ---------------- Quiz ---------------- */
@@ -329,6 +395,9 @@ export interface HealthResponse {
   ai_provider: string;
   ai_mode: AiMode;
   version: string;
+  sarvam_configured?: boolean;
+  sarvam_model?: string | null;
+  tutor_provider?: string;
 }
 
 export interface TopicSuggestion {

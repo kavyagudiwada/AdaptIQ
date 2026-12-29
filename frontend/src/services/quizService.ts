@@ -12,11 +12,15 @@ export async function generateQuiz(
   topic?: string,
   seed?: string,
 ): Promise<Quiz> {
-  const { data } = await api.post<Quiz>("/quiz/generate", {
-    learner_id: learnerId,
-    topic: topic ?? null,
-    seed: seed ?? null,
-  });
+  const { data } = await api.post<Quiz>(
+    "/quiz/generate",
+    {
+      learner_id: learnerId,
+      topic: topic ?? null,
+      seed: seed ?? null,
+    },
+    { timeout: 90_000 },
+  );
   return data;
 }
 
@@ -28,13 +32,17 @@ export async function submitQuiz(
   paper: QuizQuestion[],
   aiMode: "live" | "offline",
 ): Promise<QuizResult> {
-  const { data } = await api.post<QuizResult>("/quiz/submit", {
-    learner_id: learnerId,
-    topic,
-    difficulty,
-    answers,
-    paper,
-    ai_mode: aiMode,
-  });
+  const { data } = await api.post<QuizResult>(
+    "/quiz/submit",
+    {
+      learner_id: learnerId,
+      topic,
+      difficulty,
+      answers,
+      paper,
+      ai_mode: aiMode,
+    },
+    { timeout: 90_000 },
+  );
   return data;
 }

@@ -5,6 +5,8 @@
 #
 # Optional: enable live Gemini answers with
 #   AI_API_KEY=your_key docker compose up --build
+# Optional: enable live Sarvam tutor + Bulbul Listen + Mayura languages with
+#   SARVAM_API_KEY=your_sarvam_key docker compose up --build
 services:
   db:
     image: postgres:16-alpine
@@ -30,9 +32,11 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql+asyncpg://postgres:adaptiq@db:5432/learnai
-      AI_PROVIDER: gemini
+      AI_PROVIDER: ${AI_PROVIDER:-gemini}
       AI_API_KEY: ${AI_API_KEY:-}
       AI_MODEL: gemini-2.5-flash
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+      SARVAM_MODEL: ${SARVAM_MODEL:-sarvam-105b}
       FRONTEND_URL: http://localhost:5173
     ports:
       - "8000:8000"

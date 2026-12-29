@@ -2,17 +2,33 @@ import { AlertTriangle, KeyRound, Lightbulb, ListChecks, Sparkles } from "lucide
 import { Badge } from "@/components/common/Badge";
 import { Card, CardBody } from "@/components/common/Card";
 import { DifficultyBadge } from "@/components/assessment/DifficultyBadge";
+import { ListenButton } from "@/components/tutor/ListenButton";
 import { Markdown } from "@/utils/Markdown";
-import type { TutorResponse } from "@/types";
+import { languageOptionFor, type TutorResponse } from "@/types";
 
 export function TutorMessageCard({ response }: { response: TutorResponse }) {
+  const deliveredLanguage = response.language || "en-IN";
+  const langOption = languageOptionFor(deliveredLanguage);
+  const usedSarvam = Boolean(
+    response.model_used && response.model_used.toLowerCase().includes("sarvam"),
+  );
+
   return (
     <div className="space-y-3">
       {/* Personalisation banner */}
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-brand-200 bg-brand-50/70 px-4 py-2.5">
-        <Sparkles className="h-3.5 w-3.5 shrink-0 text-brand-600" />
-        <p className="flex-1 text-xs text-brand-800">{response.personalized_note}</p>
-      </div>
+      {response.personalized_note ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-brand-200 bg-brand-50/70 px-4 py-2.5">
+          <Sparkles className="h-3.5 w-3.5 shrink-0 text-brand-600" />
+          <p className="flex-1 text-xs text-brand-800">{response.personalized_note}</p>
+        </div>
+      ) : null}
+
+      {response.warning ? (
+        <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+          <p>{response.warning}</p>
+        </div>
+      ) : null}
 
       <Card>
         <CardBody>
@@ -21,13 +37,31 @@ export function TutorMessageCard({ response }: { response: TutorResponse }) {
               <h3 className="text-base font-bold text-ink-900">{response.topic}</h3>
               <DifficultyBadge difficulty={response.difficulty} />
             </div>
-            <Badge tone="info">Personalised explanation</Badge>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {deliveredLanguage !== "en-IN" ? (
+                <Badge tone="brand">{langOption.nativeName}</Badge>
+              ) : null}
+              {usedSarvam ? (
+                <Badge tone="neutral" title={response.model_used ?? undefined}>
+                  Sarvam
+                </Badge>
+              ) : null}
+              <Badge tone="info">Personalised explanation</Badge>
+            </div>
           </div>
 
           <section>
-            <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-ink-500">
-              Explanation
-            </h4>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-xs font-semibold uppercase tracking-wide text-ink-500">
+                Explanation
+              </h4>
+              <ListenButton
+                language={deliveredLanguage}
+                explanation={response.explanation}
+                example={response.example}
+                followUpQuestion={response.follow_up_question}
+              />
+            </div>
             <Markdown text={response.explanation} className="text-[15px] text-ink-700" />
           </section>
 

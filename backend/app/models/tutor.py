@@ -41,6 +41,11 @@ class TutorSession(Base):
     ai_mode: Mapped[str] = mapped_column(
         String(16), nullable=False, default="offline"
     )
+    # BCP-47 style code of the language `explanation` was delivered in (e.g.
+    # "en-IN", "hi-IN"). Defaults to "en-IN" for pre-multilingual rows.
+    language: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="en-IN", server_default="en-IN"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

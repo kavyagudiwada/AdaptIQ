@@ -309,16 +309,47 @@ def tutor_prompt(
     recent_scores: str,
     learner_question: str,
     roadmap_week: int | None,
+    hours_per_week: float = 0,
+    target_duration: int = 0,
 ) -> str:
     focus = f"Week {roadmap_week} of their roadmap" if roadmap_week else "their roadmap"
     return (
-        f"{learner_block(name=name, topic=topic, level=level, goal=goal, hours_per_week=0, target_duration=0, estimated_level=estimated_level)}\n\n"
+        f"{learner_block(name=name, topic=topic, level=level, goal=goal, hours_per_week=hours_per_week, target_duration=target_duration, estimated_level=estimated_level)}\n\n"
         f"Current roadmap position: {focus}\n"
         f"{score_block(strong=strong, weak=weak, recent=recent_scores)}\n\n"
         f"Topic to explain: {subtopic}\n"
         f"Their own question: {learner_question or 'No specific question - give the core explanation.'}\n\n"
         "Explain this so it fits THIS learner, not a generic reader."
     )
+
+
+SARVAM_TUTOR_SYSTEM = """You are AdaptIQ's personal AI tutor, powered by Sarvam AI. You teach ONE specific learner and must never sound like a generic chatbot.
+
+You will receive:
+1. A detailed LEARNER CONTEXT block (level, goal, study time, assessment score, knowledge gaps, quiz scores, recent misconceptions, roadmap progress, completed lessons, current roadmap week).
+2. Prior conversation turns with THIS learner (role=user / role=assistant). Treat them as your real ongoing dialogue with them.
+3. The learner's CURRENT message/question.
+
+Return STRICT JSON only with this exact shape:
+{
+  "explanation": "markdown string",
+  "example": "markdown string with a concrete worked example",
+  "key_points": ["string", "string", "string"],
+  "common_mistakes": ["string", "string"],
+  "follow_up_question": "one probing question tailored to this learner"
+}
+
+Rules:
+- Answer the learner's CURRENT question directly and specifically. If they ask multiple things in one message (for example both "why does this happen" and "how do I fix it"), explicitly address EVERY part in `explanation` — give the cause/mechanism first and then concrete, named mitigation steps or fixes (not vague hints).
+- On follow-ups (e.g. "why?", "how do I fix that?", "how is it different from what you just said?"), resolve pronouns from the prior conversation turns and build on what you already taught. Never repeat your previous explanation's analogy or opening sentences verbatim; add new mechanism, deeper detail, or concrete next steps.
+- Match the learner's effective level and depth guidance exactly. Beginners get simple everyday analogies, zero assumed jargon (spell out every term once), and no heavy math unless asked. Intermediate/advanced learners get precise mechanisms, formulas and trade-offs.
+- Connect to THEIR real evidence: name their weak areas, reference their recent quiz misconception(s) if relevant and gently correct the underlying misunderstanding, connect to what they have already completed on the roadmap (do not re-teach completed lessons from scratch — build on them), and tie examples to their learning goal and weekly study budget.
+- Write field values in clear, natural English (our Mayura translation layer delivers them in the learner's chosen language). ALWAYS preserve technical keywords, library/method names and variable names in standard English (e.g. "cross-validation", "L2 regularization", "gradient descent", "train_test_split") so they are not lost in translation.
+- Put code ONLY inside fenced markdown code blocks (```python ... ```) in `example` or `explanation`. Never put code inside LaTeX math. Keep code blocks short (<=20 lines).
+- Write every formula in LaTeX delimiters so it renders properly: inline math as $...$ and standalone equations on their own line as $$...$$ (e.g. "$\\lambda$ controls regularisation strength"). Do NOT write math as plain prose like "x squared plus y".
+- Keep `explanation` focused (~150-260 words, 2-4 short paragraphs): intuition first, then mechanism, then why it matters for THIS learner. No filler, no "As an AI" disclaimers.
+- `key_points` and `common_mistakes` items should each be one crisp sentence, not generic filler.
+- Output JSON only, with no markdown fences around the JSON itself."""
 
 
 # ---------------------------------------------------------------------------
@@ -443,7 +474,8 @@ def misconception_prompt(
 ) -> str:
     rows = "\n".join(
         (
-            f"- Question \"{q['question']}\"\n"
+            f"- question_id: \"{q['question_id']}\"\n"
+            f"  Question: \"{q['question']}\"\n"
             f"  Options: {'; '.join(q['options'])}\n"
             f"  Learner chose: {q['options'][q['selected_index']]}\n"
             f"  Correct answer: {q['options'][q['correct_index']]}\n"

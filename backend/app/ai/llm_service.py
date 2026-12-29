@@ -1,7 +1,7 @@
 """Provider-agnostic LLM gateway.
 
-All AI traffic goes through this module so the provider (Gemini / OpenAI) can be
-swapped by changing `AI_PROVIDER` in .env. Route files never call an SDK.
+All AI traffic goes through this module so the provider (Gemini / OpenAI / Sarvam)
+can be swapped by changing `AI_PROVIDER` in .env. Route files never call an SDK.
 
 The gateway never raises: if the key is missing or the provider fails, it
 returns a `LLMResult` with `ok=False` and the caller falls back to demo content.
@@ -82,6 +82,57 @@ async def _call_openai(system_prompt: str, user_prompt: str) -> str:
     return _clean(data["choices"][0]["message"]["content"])
 
 
+async def _call_sarvam(
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    temperature: float | None = None,
+) -> str:
+    from app.ai.sarvam_client import chat_completion
+
+    model = (settings.sarvam_model or "sarvam-105b").strip()
+    result = await chat_completion(
+        [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        model=model,
+        temperature=0.4 if temperature is None else temperature,
+        max_tokens=6000,
+        reasoning_effort="none" if model == "sarvam-105b" else None,
+        response_format={"type": "json_object"},
+    )
+    return _clean(result.content)
+
+
+async def _call_sarvam_safe(
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    temperature: float | None = None,
+) -> LLMResult:
+    from app.ai.sarvam_client import SarvamServiceError
+
+    try:
+        text = await asyncio.wait_for(
+            _call_sarvam(system_prompt, user_prompt, temperature=temperature),
+            timeout=max(LLM_TIMEOUT_SECONDS, settings.sarvam_timeout_seconds),
+        )
+    except asyncio.TimeoutError:
+        logger.warning("Sarvam LLM gateway call timed out.")
+        return LLMResult(ok=False, text="", error="Sarvam AI provider timed out.")
+    except SarvamServiceError as exc:
+        logger.warning("Sarvam LLM gateway call failed: %s", exc)
+        return LLMResult(ok=False, text="", error=str(exc))
+    except Exception as exc:  # noqa: BLE001 - must remain survivable
+        logger.warning("Sarvam LLM gateway error: %s", type(exc).__name__)
+        return LLMResult(ok=False, text="", error=f"Sarvam error: {type(exc).__name__}")
+
+    if not text:
+        return LLMResult(ok=False, text="", error="Sarvam returned an empty response.")
+    return LLMResult(ok=True, text=text)
+
+
 async def generate_json(
     system_prompt: str,
     user_prompt: str,
@@ -90,17 +141,38 @@ async def generate_json(
 ) -> LLMResult:
     """Ask the configured LLM for a JSON string.
 
-    Returns an LLMResult; `ok` is False when demo mode is active or the
-    provider errored. Callers must handle the fallback path.
+    Returns an LLMResult; `ok` is False when demo mode is active or all available
+    providers errored. Callers must handle the offline fallback path.
+
+    When `AI_PROVIDER` is `sarvam` (or as an automatic failover when a configured
+    Gemini/OpenAI key fails while `SARVAM_API_KEY` is set), calls run live on
+    Sarvam (`sarvam-105b`).
     """
+    provider = settings.ai_provider.strip().lower()
+
+    if provider == "sarvam":
+        if not settings.sarvam_configured and not settings.ai_api_key.strip():
+            return LLMResult(
+                ok=False, text="", error="SARVAM_API_KEY is not configured."
+            )
+        return await _call_sarvam_safe(
+            system_prompt, user_prompt, temperature=temperature
+        )
+
     if not settings.ai_enabled:
+        # No primary provider key: still try Sarvam if its key is configured.
+        if settings.sarvam_configured:
+            return await _call_sarvam_safe(
+                system_prompt, user_prompt, temperature=temperature
+            )
         return LLMResult(
             ok=False,
             text="",
             error="No AI API key configured - running in demo mode.",
         )
 
-    provider = settings.ai_provider.strip().lower()
+    text = ""
+    primary_error = ""
     try:
         if provider == "gemini":
             text = await asyncio.wait_for(
@@ -111,23 +183,33 @@ async def generate_json(
                 _call_openai(system_prompt, user_prompt), timeout=LLM_TIMEOUT_SECONDS
             )
         else:
-            return LLMResult(
-                ok=False,
-                text="",
-                error=f"Unsupported AI_PROVIDER '{settings.ai_provider}'.",
-            )
+            primary_error = f"Unsupported AI_PROVIDER '{settings.ai_provider}'."
     except asyncio.TimeoutError:
+        primary_error = "AI provider timed out."
         logger.warning("LLM call timed out after %ss", LLM_TIMEOUT_SECONDS)
-        return LLMResult(ok=False, text="", error="AI provider timed out.")
     except Exception as exc:  # noqa: BLE001 - any provider failure must be survivable
         logger.warning("LLM call failed: %s", exc)
-        # Never leak the key or full request in the error surface.
-        return LLMResult(ok=False, text="", error=f"AI provider error: {type(exc).__name__}")
+        primary_error = f"AI provider error: {type(exc).__name__}"
 
-    if not text:
-        return LLMResult(ok=False, text="", error="AI provider returned an empty response.")
+    if text:
+        return LLMResult(ok=True, text=text)
 
-    return LLMResult(ok=True, text=text)
+    # Automatic failover to Sarvam when a Sarvam key is available, so a broken
+    # Gemini/OpenAI key does not silently force learners onto static content.
+    if settings.sarvam_configured:
+        logger.info(
+            "Primary LLM provider '%s' unavailable (%s); failing over to Sarvam (%s).",
+            provider, primary_error or "empty response", settings.sarvam_model,
+        )
+        return await _call_sarvam_safe(
+            system_prompt, user_prompt, temperature=temperature
+        )
+
+    return LLMResult(
+        ok=False,
+        text="",
+        error=primary_error or "AI provider returned an empty response.",
+    )
 
 
 async def generate_json_or_none(

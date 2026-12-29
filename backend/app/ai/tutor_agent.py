@@ -8,15 +8,26 @@ path applies the same adaptation rules.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import Any
 
 from app.ai import prompts
 from app.ai.demo_content import TUTOR_BANK
 from app.ai.llm_service import generate_json_or_none
+from app.ai.sarvam_client import SarvamServiceError, chat_completion
 from app.core.config import settings
 from app.utils.curriculum import display_name, subtopics_for
+from app.utils.helpers import safe_json_loads, strip_code_fence
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class TutorAgentResult:
+    body: dict[str, Any]
+    ai_mode: str
+    model_used: str | None = None
+    warning: str | None = None
 
 # Word budget per level keeps explanations appropriately sized.
 DEPTH = {
@@ -317,6 +328,218 @@ def _demo_body(
     }
 
 
+_LEVEL_DIFFICULTY = {"beginner": "easy", "intermediate": "medium", "advanced": "hard"}
+
+
+def _build_sarvam_context(
+    *,
+    name: str,
+    topic: str,
+    subtopic: str,
+    level: str,
+    self_reported_level: str | None,
+    estimated_level: str | None,
+    goal: str,
+    hours_per_week: float,
+    target_duration: int,
+    strong: list[str],
+    weak: list[str],
+    assessment_summary: str,
+    recent_scores: str,
+    misconceptions: str,
+    progress_summary: str,
+    completed_lessons: list[str],
+    roadmap_week: int | None,
+    roadmap_details: str,
+    preferred_language_name: str,
+) -> str:
+    depth = DEPTH.get(level, DEPTH["beginner"])
+    lines = [
+        "=== LEARNER CONTEXT (real recorded evidence — use it, never ignore it) ===",
+        f"Name: {name}",
+        f"Subject being learned: {display_name(topic)}",
+        f"Effective current level: {level} (use THIS level for depth)",
+    ]
+    if self_reported_level and self_reported_level != level:
+        lines.append(
+            f"Originally self-reported level: {self_reported_level} (measured evidence moved them to {level})"
+        )
+    if estimated_level:
+        lines.append(f"Assessment-estimated level: {estimated_level}")
+    lines.append(f"Learning goal: {goal} ({prompts.GOAL_FRAMING.get(goal, prompts.GOAL_FRAMING['general'])})")
+    if hours_per_week or target_duration:
+        lines.append(
+            f"Study commitment: {hours_per_week:g} hours/week over {target_duration} target weeks"
+        )
+    lines.append(f"Level style rule: {prompts.LEVEL_STYLE.get(level, prompts.LEVEL_STYLE['beginner'])}")
+    lines.append(f"Depth budget: explanation = {depth['explanation']}; example = {depth['example']}; {depth['points']} key_points; {depth['mistakes']} common_mistakes.")
+    lines.append("")
+
+    if assessment_summary:
+        lines.append(f"Initial assessment: {assessment_summary}")
+    if weak:
+        lines.append(f"Knowledge gaps (weak topics): {', '.join(weak[:8])}")
+    if strong:
+        lines.append(f"Strong topics already mastered: {', '.join(strong[:8])}")
+    if recent_scores:
+        lines.append(recent_scores)
+    if misconceptions:
+        lines.append(misconceptions)
+    if progress_summary:
+        lines.append(f"Mastery by subtopic: {progress_summary}")
+    lines.append("")
+
+    if roadmap_details:
+        lines.append(f"Roadmap progress: {roadmap_details}")
+    elif roadmap_week:
+        lines.append(f"Roadmap position: Week {roadmap_week}")
+    if completed_lessons:
+        lines.append(
+            f"Lessons already completed (do not re-explain from scratch): {', '.join(completed_lessons[:12])}"
+        )
+    lines.append("")
+    lines.append(f"Current focus topic / subtopic: {subtopic}")
+    lines.append(f"Learner's preferred explanation language: {preferred_language_name}")
+    return "\n".join(lines)
+
+
+async def _explain_with_sarvam(
+    *,
+    topic: str,
+    subtopic: str,
+    level: str,
+    goal: str,
+    strong: list[str],
+    weak: list[str],
+    learner_question: str,
+    difficulty_override: str | None,
+    context_text: str,
+    history: list[dict[str, str]],
+) -> TutorAgentResult:
+    depth = DEPTH.get(level, DEPTH["beginner"])
+    system_prompt = (
+        f"{prompts.SARVAM_TUTOR_SYSTEM}\n\n"
+        f"STRICT DEPTH LIMITS FOR THIS {level.upper()} LEARNER:\n"
+        f"- explanation: {depth['explanation']}\n"
+        f"- example: {depth['example']}\n"
+        f"- key_points: at most {depth['points']} items\n"
+        f"- common_mistakes: at most {depth['mistakes']} items"
+    )
+    user_turn = (
+        f"{context_text}\n\n"
+        f"=== LEARNER'S CURRENT MESSAGE ===\n"
+        f"{learner_question or f'Explain {subtopic} for me at my current level, building on my roadmap and weak areas.'}\n\n"
+        "Respond with the strict JSON object only."
+    )
+    messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
+    for turn in history[-10:]:
+        role = turn.get("role")
+        content = (turn.get("content") or "").strip()
+        if role in ("user", "assistant") and content:
+            messages.append({"role": role, "content": content})
+    # Guarantee alternating roles before the new user turn.
+    if messages[-1]["role"] == "user":
+        messages.append(
+            {
+                "role": "assistant",
+                "content": '{"explanation": "Noted.", "example": "", "key_points": [], "common_mistakes": [], "follow_up_question": ""}',
+            }
+        )
+    messages.append({"role": "user", "content": user_turn})
+
+    model = (settings.sarvam_model or "sarvam-105b").strip()
+    reasoning = "none" if model == "sarvam-105b" else None
+    try:
+        result = await chat_completion(
+            messages,
+            model=model,
+            temperature=0.4,
+            max_tokens=3500,
+            reasoning_effort=reasoning,
+            response_format={"type": "json_object"},
+        )
+    except SarvamServiceError as exc:
+        logger.warning("Live Sarvam tutor call failed: %s", exc)
+        reason = str(exc).rstrip(".")
+        body = _fallback_demo(
+            subtopic=subtopic,
+            topic=topic or "this subject",
+            level=level,
+            goal=goal,
+            strong=strong,
+            weak=weak,
+            learner_question=learner_question,
+            difficulty_override=difficulty_override,
+        )
+        return TutorAgentResult(
+            body=body,
+            ai_mode="offline",
+            warning=f"Live Sarvam tutor is currently unavailable ({reason}). Showing curated offline content for this question. Try again in a moment.",
+        )
+
+    parsed = safe_json_loads(strip_code_fence(result.content))
+    normalised = _normalise(parsed, level) if isinstance(parsed, dict) else None
+    if not normalised:
+        logger.warning("Sarvam tutor returned non-conforming JSON; using offline bank.")
+        body = _fallback_demo(
+            subtopic=subtopic,
+            topic=topic or "this subject",
+            level=level,
+            goal=goal,
+            strong=strong,
+            weak=weak,
+            learner_question=learner_question,
+            difficulty_override=difficulty_override,
+        )
+        return TutorAgentResult(
+            body=body,
+            ai_mode="offline",
+            warning="Sarvam returned an incomplete response for this question, so curated offline content is shown. Please retry.",
+        )
+
+    difficulty = (
+        difficulty_override
+        if difficulty_override in ("easy", "medium", "hard")
+        else _LEVEL_DIFFICULTY.get(level, "medium")
+    )
+    return TutorAgentResult(
+        body={
+            "topic": subtopic,
+            **normalised,
+            "difficulty": difficulty,
+            "personalized_note": _personalized_note(level, strong, weak, goal),
+        },
+        ai_mode="live",
+        model_used=result.model,
+    )
+
+
+def _fallback_demo(
+    *,
+    subtopic: str,
+    topic: str,
+    level: str,
+    goal: str,
+    strong: list[str],
+    weak: list[str],
+    learner_question: str,
+    difficulty_override: str | None = None,
+) -> dict[str, Any]:
+    body = _demo_body(
+        name="learner",
+        topic=topic,
+        subtopic=subtopic,
+        level=level,
+        goal=goal,
+        strong=strong,
+        weak=weak,
+        learner_question=learner_question,
+    )
+    if difficulty_override in ("easy", "medium", "hard"):
+        body["difficulty"] = difficulty_override
+    return body
+
+
 async def explain(
     *,
     name: str,
@@ -330,10 +553,63 @@ async def explain(
     recent_scores: str,
     learner_question: str,
     roadmap_week: int | None,
-) -> tuple[dict[str, Any], str]:
-    """Return (tutor_response, ai_mode)."""
+    self_reported_level: str | None = None,
+    hours_per_week: float = 0,
+    target_duration: int = 0,
+    assessment_summary: str = "",
+    misconceptions: str = "",
+    progress_summary: str = "",
+    completed_lessons: list[str] | None = None,
+    roadmap_details: str = "",
+    preferred_language_name: str = "English",
+    original_question: str = "",
+    history: list[dict[str, str]] | None = None,
+    difficulty_override: str | None = None,
+) -> TutorAgentResult:
+    """Produce a context-aware tutor explanation. Prefers live Sarvam."""
     if not subtopic:
         subtopic = subtopics_for(topic)[0]
+
+    if settings.tutor_uses_sarvam:
+        context_text = _build_sarvam_context(
+            name=name,
+            topic=topic,
+            subtopic=subtopic,
+            level=level,
+            self_reported_level=self_reported_level,
+            estimated_level=estimated_level,
+            goal=goal,
+            hours_per_week=hours_per_week,
+            target_duration=target_duration,
+            strong=strong,
+            weak=weak,
+            assessment_summary=assessment_summary,
+            recent_scores=recent_scores,
+            misconceptions=misconceptions,
+            progress_summary=progress_summary,
+            completed_lessons=completed_lessons or [],
+            roadmap_week=roadmap_week,
+            roadmap_details=roadmap_details,
+            preferred_language_name=preferred_language_name,
+        )
+        question_for_model = learner_question
+        if original_question and original_question.strip() != learner_question.strip():
+            question_for_model = (
+                f"{learner_question}\n"
+                f"(Learner's original wording: \"{original_question.strip()}\")"
+            )
+        return await _explain_with_sarvam(
+            topic=topic,
+            subtopic=subtopic,
+            level=level,
+            goal=goal,
+            strong=strong,
+            weak=weak,
+            learner_question=question_for_model,
+            difficulty_override=difficulty_override,
+            context_text=context_text,
+            history=history or [],
+        )
 
     payload = await generate_json_or_none(
         prompts.TUTOR_SYSTEM,
@@ -349,38 +625,41 @@ async def explain(
             recent_scores=recent_scores,
             learner_question=learner_question,
             roadmap_week=roadmap_week,
+            hours_per_week=hours_per_week,
+            target_duration=target_duration,
         ),
     )
 
     if payload:
         body = _normalise(payload, level)
         if body:
-            return (
-                {
+            return TutorAgentResult(
+                body={
                     "topic": subtopic,
                     **body,
-                    "difficulty": level if level in ("easy", "medium", "hard") else "medium",
-                    "personalized_note": _personalized_note(
-                        level, strong, weak, goal
-                    ),
+                    "difficulty": difficulty_override
+                    if difficulty_override in ("easy", "medium", "hard")
+                    else _LEVEL_DIFFICULTY.get(level, "medium"),
+                    "personalized_note": _personalized_note(level, strong, weak, goal),
                 },
-                "live",
+                ai_mode="live",
+                model_used=settings.resolved_model,
             )
 
     if settings.ai_enabled:
         logger.info("Tutor explanation fell back to offline content.")
-    return (
-        _demo_body(
-            name=name,
-            topic=topic,
+    return TutorAgentResult(
+        body=_fallback_demo(
             subtopic=subtopic,
+            topic=topic,
             level=level,
             goal=goal,
             strong=strong,
             weak=weak,
             learner_question=learner_question,
+            difficulty_override=difficulty_override,
         ),
-        "offline",
+        ai_mode="offline",
     )
 
 

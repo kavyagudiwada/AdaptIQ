@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     frontend_dir: str = ""
 
     # --- AI provider ----------------------------------------------------
+    # Accepts: gemini | openai | sarvam
     ai_provider: str = "gemini"
     # Generic key (OpenAI, or fallback for any provider).
     ai_api_key: str = ""
@@ -28,6 +29,20 @@ class Settings(BaseSettings):
     # a stock `GEMINI_API_KEY`/`GEMINI_MODEL` in .env drives the app directly.
     gemini_api_key: str = ""
     gemini_model: str = ""
+
+    # --- Sarvam AI --------------------------------------------------------
+    # When SARVAM_API_KEY is set, the AI tutor (chat explanations), Bulbul TTS
+    # ("Listen") and Mayura translation run live on Sarvam even if other
+    # features keep using Gemini via AI_PROVIDER=gemini. Setting
+    # AI_PROVIDER=sarvam also routes the shared JSON LLM gateway to Sarvam.
+    sarvam_api_key: str = ""
+    sarvam_model: str = "sarvam-105b"
+    sarvam_tts_model: str = "bulbul:v4-flash"
+    # Leave blank to pick the verified default speaker per language.
+    sarvam_tts_speaker: str = ""
+    sarvam_translate_model: str = "mayura:v1"
+    sarvam_timeout_seconds: float = 60.0
+    sarvam_max_retries: int = 2
 
     # --- App ------------------------------------------------------------
     frontend_url: str = "http://localhost:5173"
@@ -68,15 +83,35 @@ class Settings(BaseSettings):
         return bool(self.google_client_id.strip() and self.google_client_secret.strip())
 
     @property
+    def sarvam_configured(self) -> bool:
+        """True when a non-empty Sarvam subscription key is available."""
+        return bool(self.sarvam_api_key.strip())
+
+    @property
+    def sarvam_key(self) -> str:
+        return self.sarvam_api_key.strip()
+
+    @property
+    def tutor_uses_sarvam(self) -> bool:
+        """The AI tutor uses Sarvam whenever its key is configured."""
+        return self.sarvam_configured or self.ai_provider.strip().lower() == "sarvam"
+
+    @property
     def resolved_api_key(self) -> str:
-        if self.ai_provider.strip().lower() == "gemini":
+        provider = self.ai_provider.strip().lower()
+        if provider == "gemini":
             return (self.gemini_api_key or self.ai_api_key).strip()
+        if provider == "sarvam":
+            return self.sarvam_key or self.ai_api_key.strip()
         return self.ai_api_key.strip()
 
     @property
     def resolved_model(self) -> str:
-        if self.ai_provider.strip().lower() == "gemini":
+        provider = self.ai_provider.strip().lower()
+        if provider == "gemini":
             return (self.gemini_model or self.ai_model).strip()
+        if provider == "sarvam":
+            return (self.sarvam_model or "sarvam-105b").strip()
         return self.ai_model.strip()
 
     @property
@@ -99,6 +134,8 @@ class Settings(BaseSettings):
             "version": self.version,
             "debug": self.debug,
             "google_enabled": self.google_enabled,
+            "sarvam_configured": self.sarvam_configured,
+            "sarvam_model": self.sarvam_model,
         }
 
 

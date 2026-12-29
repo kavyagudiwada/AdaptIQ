@@ -39,6 +39,15 @@ services:
       # Live Gemini answers require an API key (default: curated offline mode).
       # - key: AI_API_KEY
       #   sync: false
+      # Live Sarvam tutor (sarvam-105b) + Bulbul Listen + Mayura languages:
+      # add SARVAM_API_KEY in Render's dashboard (Environment tab). Set
+      # AI_PROVIDER=sarvam as well to route assessment/roadmap/quiz agents to
+      # Sarvam directly; with AI_PROVIDER=gemini they still fail over to Sarvam
+      # automatically if the Gemini call fails.
+      # - key: SARVAM_API_KEY
+      #   sync: false
+      # - key: AI_PROVIDER
+      #   value: sarvam
 
 databases:
   - name: adaptiq-db

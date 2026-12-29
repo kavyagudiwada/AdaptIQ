@@ -66,3 +66,6 @@ class HealthOut(BaseModel):
     ai_provider: str
     ai_mode: Literal["live", "offline"]
     version: str
+    sarvam_configured: bool = False
+    sarvam_model: str | None = None
+    tutor_provider: str = "offline"

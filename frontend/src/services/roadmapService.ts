@@ -5,10 +5,11 @@ export async function generateRoadmap(
   learnerId: number,
   force = false,
 ): Promise<Roadmap> {
-  const { data } = await api.post<Roadmap>("/roadmap/generate", {
-    learner_id: learnerId,
-    force,
-  });
+  const { data } = await api.post<Roadmap>(
+    "/roadmap/generate",
+    { learner_id: learnerId, force },
+    { timeout: 90_000 },
+  );
   return data;
 }
 

@@ -18,6 +18,7 @@ from app.api.routes import (
     roadmap,
     tutor,
 )
+from app.ai.sarvam_client import close_sarvam_client
 from app.core.config import settings
 from app.core.database import dispose_engine, engine
 from app.models import (  # noqa: F401
@@ -27,6 +28,7 @@ from app.models import (  # noqa: F401
     Progress,
     QuizAttempt,
     Roadmap,
+    TutorSession,
 )
 
 logging.basicConfig(
@@ -40,9 +42,15 @@ logger = logging.getLogger("learnai")
 async def lifespan(app: FastAPI):
     logger.info("Starting %s v%s", settings.app_name, settings.version)
     logger.info("AI provider: %s | mode: %s", settings.ai_provider, settings.ai_mode)
-    if not settings.ai_enabled:
+    if settings.tutor_uses_sarvam:
+        logger.info(
+            "AI tutor: LIVE on Sarvam (%s) | TTS: Bulbul | Translation: %s",
+            settings.sarvam_model,
+            settings.sarvam_translate_model,
+        )
+    if not settings.ai_enabled and not settings.sarvam_configured:
         logger.warning(
-            "No AI_API_KEY configured - running in DEMO/FALLBACK mode. "
+            "No AI_API_KEY or SARVAM_API_KEY configured - running in DEMO/FALLBACK mode. "
             "All features work with curated offline content."
         )
     try:
@@ -53,6 +61,7 @@ async def lifespan(app: FastAPI):
         logger.error("PostgreSQL connection FAILED: %s", exc)
         logger.error("Check DATABASE_URL in backend/.env and run: alembic upgrade head")
     yield
+    await close_sarvam_client()
     await dispose_engine()
     logger.info("Shutdown complete")
 
