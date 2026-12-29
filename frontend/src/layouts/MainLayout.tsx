@@ -121,24 +121,26 @@ export default function MainLayout() {
               </Badge>
             ) : null}
 
-            {learner ? (
-              <div className="hidden items-center gap-2.5 rounded-xl bg-white/10 py-1.5 pl-2.5 pr-3 ring-1 ring-white/15 sm:flex">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-cyan-400/25 text-xs font-bold text-cyan-100">
-                  {learner.name.charAt(0).toUpperCase()}
-                </span>
-                <div className="leading-tight">
-                  <p className="text-xs font-semibold text-white">{learner.name}</p>
-                  <p className="text-[10px] text-cyan-100/70">{learner.topic}</p>
+            {!session ? (
+              learner ? (
+                <div className="hidden items-center gap-2.5 rounded-xl bg-white/10 py-1.5 pl-2.5 pr-3 ring-1 ring-white/15 sm:flex">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-cyan-400/25 text-xs font-bold text-cyan-100">
+                    {learner.name.charAt(0).toUpperCase()}
+                  </span>
+                  <div className="leading-tight">
+                    <p className="text-xs font-semibold text-white">{learner.name}</p>
+                    <p className="text-[10px] text-cyan-100/70">{learner.topic}</p>
+                  </div>
                 </div>
-              </div>
-            ) : (
-              <Link
-                to="/profile"
-                className="hidden h-9 items-center rounded-xl bg-cyan-400/15 px-4 text-sm font-medium text-cyan-100 ring-1 ring-inset ring-cyan-300/25 transition hover:bg-cyan-400/25 sm:inline-flex"
-              >
-                Start learning
-              </Link>
-            )}
+              ) : (
+                <Link
+                  to="/profile"
+                  className="hidden h-9 items-center rounded-xl bg-cyan-400/15 px-4 text-sm font-medium text-cyan-100 ring-1 ring-inset ring-cyan-300/25 transition hover:bg-cyan-400/25 sm:inline-flex"
+                >
+                  Start learning
+                </Link>
+              )
+            ) : null}
 
             {session ? (
               /* Account menu: only shown once someone is actually signed in. */
